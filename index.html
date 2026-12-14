@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Interactive Payment & Idempotency Explorer | Spring Boot + PostgreSQL</title>
+<style>
+  :root {
+    --bg: #060d1c; --panel: #0d1b32; --panel2: #112340; --border: #254166;
+    --text: #f1f6ff; --muted: #91a6c4; --cyan: #38d0ff; --green: #2de09e;
+    --red: #ff606e; --amber: #ffbc4a; --purple: #b688ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at top, #0d1f3d 0%, var(--bg) 65%);
+    color: var(--text); min-height: 100vh; padding: 18px;
+  }
+  .wrap { max-width: 1420px; margin: 0 auto; display: grid; gap: 14px; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 12px; padding: 16px 20px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px;
+  }
+  h1 { margin: 0; font-size: 1.35rem; letter-spacing: .4px; }
+  .sub { color: var(--muted); font-size: .85rem; margin-top: 4px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 14px; border-radius: 9px; font-weight: 600; cursor: pointer; font-size: .85rem;
+  }
+  button:hover { border-color: var(--cyan); }
+  button.primary { background: #144374; border-color: var(--cyan); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .tab {
+    padding: 9px 14px; border-radius: 10px; background: var(--panel);
+    border: 1px solid var(--border); color: var(--muted); font-weight: 600; font-size: .84rem;
+  }
+  .tab.active { color: var(--text); border-color: var(--cyan); background: #132c52; }
+  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; }
+  @media (max-width: 1020px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .card-title {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: .92rem; font-weight: 700; letter-spacing: .4px; color: var(--cyan);
+  }
+  .badge {
+    padding: 3px 10px; border-radius: 999px; font-size: .75rem; font-weight: 700;
+    border: 1px solid var(--cyan); background: rgba(56,208,255,.12);
+  }
+  svg { width: 100%; height: auto; background: #081326; border-radius: 10px; border: 1px solid #1b3456; }
+  .step-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pill {
+    padding: 6px 10px; border-radius: 8px; font-size: .78rem; cursor: pointer;
+    background: #0a172c; border: 1px solid var(--border); color: var(--muted);
+  }
+  .pill.active { background: #163663; color: var(--text); border-color: var(--cyan); font-weight: 700; }
+  pre {
+    margin: 0; padding: 12px; background: #071021; border: 1px solid #1d3556;
+    border-radius: 10px; font-family: Consolas, ui-monospace, monospace;
+    font-size: .82rem; line-height: 1.45; overflow-x: auto; color: #e2eeff;
+  }
+  .db-box {
+    background: #071021; border: 1px solid #1d3556; border-radius: 10px;
+    padding: 10px 12px; font-family: Consolas, ui-monospace, monospace; font-size: .8rem;
+  }
+  .db-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #1b3150; }
+  .db-row:last-child { border-bottom: none; }
+  .takeaway {
+    padding: 12px 16px; border-radius: 10px; background: var(--panel2);
+    border-left: 4px solid var(--cyan); font-weight: 600; font-size: .95rem;
+  }
+  .sandbox { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  label { display: block; font-size: .75rem; color: var(--muted); margin-bottom: 4px; }
+  input {
+    width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: #071021; color: var(--text); font-family: Consolas, monospace; font-size: .83rem;
+  }
+  .hash-out {
+    padding: 9px 12px; border-radius: 8px; background: #071021; border: 1px solid var(--border);
+    font-family: Consolas, monospace; font-size: .82rem; word-break: break-all;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>End-to-End Payment &amp; Idempotency Interactive Explorer</h1>
+      <div class="sub">Spring Boot 3.4 &bull; PostgreSQL 16 &bull; REQUIRES_NEW Claim &bull; Atomic Ledger Commit &bull; Click any step or arrow</div>
+    </div>
+    <div class="controls">
+      <button id="prevBtn">&#9664; Prev</button>
+      <button id="playBtn" class="primary">&#9654; Play</button>
+      <button id="nextBtn">Next &#9654;</button>
+      <select id="speedSel" title="Playback speed">
+        <option value="2400">0.75x</option>
+        <option value="1800" selected>1x</option>
+        <option value="1200">1.5x</option>
+        <option value="850">2x</option>
+      </select>
+    </div>
+  </header>
+
+  <div class="tabs" id="sceneTabs"></div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-title">
+        <span id="sceneTitle">SEQUENCE FLOW</span>
+        <span class="badge" id="stepCounter">STEP 1</span>
+      </div>
+      <svg id="seqSvg" viewBox="0 0 880 510"></svg>
+      <div class="step-pills" id="stepPills"></div>
+      <div class="takeaway" id="takeawayBox"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>LIVE HTTP PAYLOAD &amp; TRACE</span>
+        <span class="badge" id="httpBadge">POST</span>
+      </div>
+      <pre id="httpPre"></pre>
+
+      <div class="card-title" style="margin-top:4px;">
+        <span>POSTGRESQL LIVE STATE</span>
+        <span class="badge" id="txBadge" style="border-color:var(--green);color:var(--green);">ACID</span>
+      </div>
+      <div class="db-box" id="dbBox"></div>
+
+      <div class="card-title" style="margin-top:4px;">
+        <span>CANONICAL SHA-256 SANDBOX (TRY 1500.00 vs 1500.0)</span>
+      </div>
+      <div class="sandbox">
+        <div><label>debitAccount</label><input id="inDebit" value="1000001234567" /></div>
+        <div><label>creditAccount</label><input id="inCredit" value="1000007654321" /></div>
+        <div><label>amount</label><input id="inAmount" value="1500.00" /></div>
+        <div><label>currency</label><input id="inCurr" value="etb" /></div>
+        <div><label>description</label><input id="inDesc" value="  Customer payment " /></div>
+      </div>
+      <div class="hash-out" id="hashOut"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const SCENES = [{"id": "first_time", "title": "SCENE 1 / 3  \u2022  FIRST-TIME PAYMENT EXECUTION (ATOMIC COMMIT)", "color": [45, 224, 158], "steps": [{"id": "1", "src": 0, "dst": 1, "color": [56, 208, 255], "label": "1. POST /api/v1/payments  |  Idempotency-Key: k1", "badge": "HTTP POST", "tx_tag": "HTTP INBOUND", "http_lines": [["POST /api/v1/payments", [56, 208, 255]], ["Authorization: Basic mobile-banking-app", [145, 166, 196]], ["Idempotency-Key: k1", [255, 188, 74]], ["{", [241, 246, 255]], ["  \"debitAccount\":  \"1000001234567\",", [241, 246, 255]], ["  \"creditAccount\": \"1000007654321\",", [241, 246, 255]], ["  \"amount\": 1500.00, \"currency\": \"ETB\"", [45, 224, 158]], ["}", [241, 246, 255]]], "db": {"key": "k1", "status": "NONE", "status_color": [145, 166, 196], "token": "-", "hash": "pending...", "debit_bal": "50,000.00 ETB", "credit_bal": "10,000.00 ETB", "tx_count": "0", "tx_ref": "-"}, "takeaway": "Client sends payment request with unique Idempotency-Key: k1"}, {"id": "2", "src": 1, "dst": 2, "color": [56, 208, 255], "label": "2. processPayment(k1, principal, request)", "badge": "ORCHESTRATE", "tx_tag": "NO @Transactional", "http_lines": [["// PaymentController -> PaymentService", [145, 166, 196]], ["client = authentication.getName()", [56, 208, 255]], ["// -> \"mobile-banking-app\"", [45, 224, 158]], ["canonical = TreeMap(op, debit, credit,", [241, 246, 255]], ["  amount=\"1500\", currency=\"ETB\")", [241, 246, 255]], ["SHA-256 = a9f3c2d81e40b7...91f2", [182, 136, 255]], ["// 1500.00 and 1500.0 produce SAME hash", [145, 166, 196]]], "db": {"key": "k1", "status": "NONE", "status_color": [145, 166, 196], "token": "-", "hash": "a9f3c2d8...", "debit_bal": "50,000.00 ETB", "credit_bal": "10,000.00 ETB", "tx_count": "0", "tx_ref": "-"}, "takeaway": "Non-transactional PaymentService derives Principal & deterministic SHA-256 hash"}, {"id": "3", "src": 2, "dst": 3, "color": [182, 136, 255], "label": "3. tryAcquireOrFetch(REQUIRES_NEW)", "badge": "PHASE 1", "tx_tag": "REQUIRES_NEW", "http_lines": [["// Separate Bean + Propagation.REQUIRES_NEW", [182, 136, 255]], ["tryAcquireOrFetch(", [241, 246, 255]], ["  client = \"mobile-banking-app\",", [241, 246, 255]], ["  op     = \"PAYMENT_TRANSFER\",", [241, 246, 255]], ["  key    = \"k1\",", [255, 188, 74]], ["  hash   = \"a9f3c2d8...\"", [182, 136, 255]], [")", [241, 246, 255]]], "db": {"key": "k1", "status": "CLAIMING...", "status_color": [182, 136, 255], "token": "tok_91a4", "hash": "a9f3c2d8...", "debit_bal": "50,000.00 ETB", "credit_bal": "10,000.00 ETB", "tx_count": "0", "tx_ref": "-"}, "takeaway": "Phase 1 runs in REQUIRES_NEW so competing nodes observe the lock immediately"}, {"id": "4", "src": 3, "dst": 5, "color": [45, 224, 158], "label": "4. INSERT idempotency_records ON CONFLICT DO NOTHING -> 1 row", "badge": "CLAIMED", "tx_tag": "COMMITTED <2ms", "http_lines": [["INSERT INTO idempotency_records (...)", [45, 224, 158]], ["VALUES (id, 'k1', 'a9f3c2...', 'PROCESSING',", [241, 246, 255]], ["        lock_token='tok_91a4', +24h)", [241, 246, 255]], ["ON CONFLICT (client, op, key) DO NOTHING;", [56, 208, 255]], ["// -> 1 row inserted! Ownership acquired.", [45, 224, 158]], ["// Never aborts PostgreSQL tx (no 25P02).", [145, 166, 196]]], "db": {"key": "k1", "status": "PROCESSING", "status_color": [255, 188, 74], "token": "tok_91a4", "hash": "a9f3c2d8...", "debit_bal": "50,000.00 ETB", "credit_bal": "10,000.00 ETB", "tx_count": "0", "tx_ref": "-"}, "takeaway": "PostgreSQL UNIQUE constraint grants key ownership to exactly one thread/node"}, {"id": "5", "src": 2, "dst": 4, "color": [56, 208, 255], "label": "5. executePaymentAtomically(recordId, tok_91a4)", "badge": "PHASE 2", "tx_tag": "@Transactional", "http_lines": [["@Transactional(isolation = READ_COMMITTED)", [56, 208, 255]], ["executePaymentAtomically(", [241, 246, 255]], ["  recordId  = rec_01,", [241, 246, 255]], ["  lockToken = tok_91a4,", [255, 188, 74]], ["  amount    = 1500.00, currency = \"ETB\"", [241, 246, 255]], [")", [241, 246, 255]], ["// Verifies lockToken still matches record", [145, 166, 196]]], "db": {"key": "k1", "status": "PROCESSING", "status_color": [255, 188, 74], "token": "tok_91a4", "hash": "a9f3c2d8...", "debit_bal": "50,000.00 ETB", "credit_bal": "10,000.00 ETB", "tx_count": "0", "tx_ref": "-"}, "takeaway": "Phase 2 starts ONE atomic database transaction for ledger + idempotency completion"}, {"id": "6", "src": 4, "dst": 5, "color": [56, 208, 255], "label": "6. SELECT accounts FOR UPDATE ORDER BY account_number ASC", "badge": "ROW LOCK", "tx_tag": "DEADLOCK-FREE", "http_lines": [["SELECT * FROM accounts", [56, 208, 255]], ["WHERE account_number IN", [241, 246, 255]], ["  ('1000001234567', '1000007654321')", [241, 246, 255]], ["ORDER BY account_number ASC", [45, 224, 158]], ["FOR UPDATE;  -- lock_timeout = 3000ms", [255, 188, 74]], ["// Deterministic order eliminates A<->B deadlocks", [145, 166, 196]]], "db": {"key": "k1", "status": "PROCESSING", "status_color": [255, 188, 74], "token": "tok_91a4", "hash": "a9f3c2d8...", "debit_bal": "50,000.00 [LOCK]", "credit_bal": "10,000.00 [LOCK]", "tx_count": "0", "tx_ref": "-"}, "takeaway": "Accounts are locked in ascending account_number order to prevent deadlocks"}, {"id": "7", "src": 4, "dst": 5, "color": [45, 224, 158], "label": "7. Debit/Credit + Save Tx + Mark Idempotency COMPLETED (1 Commit)", "badge": "ACID COMMIT", "tx_tag": "SINGLE TX", "http_lines": [["1. debitAccount.debit(1500.00)  -> 48,500.00", [45, 224, 158]], ["2. creditAccount.credit(1500.00)-> 11,500.00", [45, 224, 158]], ["3. INSERT financial_transactions (TXN-8F3A19C0)", [241, 246, 255]], ["4. UPDATE idempotency_records", [56, 208, 255]], ["   SET status='COMPLETED', lock_token=NULL,", [241, 246, 255]], ["       response_status=201, response_body=JSON", [241, 246, 255]], ["COMMIT; -- Ledger + cached reply commit together", [45, 224, 158]]], "db": {"key": "k1", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "a9f3c2d8...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "TXN-8F3A19C0"}, "takeaway": "Balances, audit transaction, and COMPLETED response commit atomically"}, {"id": "8", "src": 1, "dst": 0, "color": [45, 224, 158], "label": "8. Return 201 Created  |  X-Idempotency-Replayed: false", "badge": "201 CREATED", "tx_tag": "FIRST EXECUTION", "http_lines": [["HTTP/1.1 201 Created", [45, 224, 158]], ["Idempotency-Key: k1", [241, 246, 255]], ["X-Idempotency-Replayed: false", [56, 208, 255]], ["{", [241, 246, 255]], ["  \"transactionReference\": \"TXN-8F3A19C0\",", [45, 224, 158]], ["  \"amount\": 1500.00, \"currency\": \"ETB\",", [241, 246, 255]], ["  \"status\": \"COMPLETED\", \"idempotentReplay\": false", [241, 246, 255]], ["}", [241, 246, 255]]], "db": {"key": "k1", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "a9f3c2d8...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "TXN-8F3A19C0"}, "takeaway": "Client receives 201 Created with transaction reference TXN-8F3A19C0"}]}, {"id": "replay_mismatch", "title": "SCENE 2 / 3  \u2022  IDEMPOTENT REPLAY & PAYLOAD MISMATCH PROTECTION", "color": [56, 208, 255], "steps": [{"id": "9", "src": 0, "dst": 1, "color": [56, 208, 255], "label": "9. Retry POST /payments  |  Same Key: k1  (amount: 1500.0)", "badge": "RETRY POST", "tx_tag": "TIMEOUT RETRY", "http_lines": [["POST /api/v1/payments  (Node 2 / Retry)", [56, 208, 255]], ["Idempotency-Key: k1", [255, 188, 74]], ["{", [241, 246, 255]], ["  \"debitAccount\":  \"1000001234567\",", [241, 246, 255]], ["  \"creditAccount\": \"1000007654321\",", [241, 246, 255]], ["  \"amount\": 1500.0, \"currency\": \"etb\"", [56, 208, 255]], ["}", [241, 246, 255]], ["// Normalized SHA-256 still equals a9f3c2d8...", [45, 224, 158]]], "db": {"key": "k1", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "a9f3c2d8...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "TXN-8F3A19C0"}, "takeaway": "Retry arrives on another pod with equivalent JSON formatting (1500.0, etb)"}, {"id": "10", "src": 3, "dst": 5, "color": [182, 136, 255], "label": "10. ON CONFLICT -> 0 rows  |  Hash Match & Status = COMPLETED", "badge": "CACHE HIT", "tx_tag": "0 LEDGER WRITES", "http_lines": [["INSERT ... ON CONFLICT DO NOTHING -> 0 rows", [255, 188, 74]], ["SELECT * FROM idempotency_records", [56, 208, 255]], ["WHERE client='mobile-banking-app' AND key='k1';", [241, 246, 255]], ["MessageDigest.isEqual(stored, actual) == true", [45, 224, 158]], ["status == COMPLETED -> return cached response", [45, 224, 158]], ["// TransactionProcessingService NOT invoked!", [145, 166, 196]]], "db": {"key": "k1", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "a9f3c2d8...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "TXN-8F3A19C0"}, "takeaway": "Constant-time hash verification passes; cached result is fetched without touching accounts"}, {"id": "11", "src": 1, "dst": 0, "color": [56, 208, 255], "label": "11. Replay 201 Created  |  X-Idempotency-Replayed: true", "badge": "201 REPLAYED", "tx_tag": "NO 2ND DEBIT", "http_lines": [["HTTP/1.1 201 Created", [45, 224, 158]], ["Idempotency-Key: k1", [241, 246, 255]], ["X-Idempotency-Replayed: true", [56, 208, 255]], ["{", [241, 246, 255]], ["  \"transactionReference\": \"TXN-8F3A19C0\",", [45, 224, 158]], ["  \"amount\": 1500.00, \"status\": \"COMPLETED\",", [241, 246, 255]], ["  \"idempotentReplay\": true", [56, 208, 255]], ["}", [241, 246, 255]]], "db": {"key": "k1", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "a9f3c2d8...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "TXN-8F3A19C0"}, "takeaway": "Exact original 201 response replayed; debit account stays at 48,500.00 ETB"}, {"id": "12", "src": 0, "dst": 3, "color": [255, 96, 110], "label": "12. Altered Request with SAME Key: k1  (amount: 2500.00)", "badge": "TAMPER / BUG", "tx_tag": "HASH MISMATCH", "http_lines": [["POST /api/v1/payments  (Same Key: k1)", [255, 96, 110]], ["  \"amount\": 2500.00  <-- changed from 1500.00!", [255, 96, 110]], ["", [241, 246, 255]], ["storedHash: a9f3c2d81e40b7...", [45, 224, 158]], ["actualHash: f4d810c92b77e3...", [255, 96, 110]], ["MessageDigest.isEqual(...) == false -> REJECT!", [255, 96, 110]]], "db": {"key": "k1", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "a9f3c2d8...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "TXN-8F3A19C0"}, "takeaway": "Reusing an Idempotency-Key with modified fields is caught by SHA-256 check"}, {"id": "13", "src": 1, "dst": 0, "color": [255, 96, 110], "label": "13. Return 409 Conflict  |  IDEMPOTENCY_PAYLOAD_MISMATCH", "badge": "409 CONFLICT", "tx_tag": "REJECTED", "http_lines": [["HTTP/1.1 409 Conflict", [255, 96, 110]], ["{", [241, 246, 255]], ["  \"status\": 409,", [255, 96, 110]], ["  \"code\": \"IDEMPOTENCY_PAYLOAD_MISMATCH\",", [255, 96, 110]], ["  \"message\": \"Idempotency-Key was already", [241, 246, 255]], ["     used with a different payment payload.\",", [241, 246, 255]], ["  \"idempotencyKey\": \"k1\"", [255, 188, 74]], ["}", [241, 246, 255]]], "db": {"key": "k1", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "a9f3c2d8...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "TXN-8F3A19C0"}, "takeaway": "Server rejects mismatched payload with 409 Conflict; original record untouched"}]}, {"id": "concurrency_recovery", "title": "SCENE 3 / 3  \u2022  CONCURRENT BURST RACE & FAILURE RECOVERY", "color": [255, 188, 74], "steps": [{"id": "14", "src": 0, "dst": 3, "color": [255, 188, 74], "label": "14. Concurrent Burst: 8 Threads Hit 2 Pods with Key: k2", "badge": "RACE BURST", "tx_tag": "8 THREADS", "http_lines": [["8 simultaneous POST requests -> Key: k2", [255, 188, 74]], ["Node 1 (4 threads)  &  Node 2 (4 threads)", [56, 208, 255]], ["All call INSERT ... ON CONFLICT DO NOTHING", [241, 246, 255]], ["", [241, 246, 255]], ["PostgreSQL row lock serializes index check:", [145, 166, 196]], ["  Thread #1 -> 1 row inserted (WINNER)", [45, 224, 158]], ["  Threads #2..#8 -> 0 rows inserted (LOSERS)", [255, 188, 74]]], "db": {"key": "k2", "status": "PROCESSING", "status_color": [255, 188, 74], "token": "tok_77b2", "hash": "c3e109f4...", "debit_bal": "48,500.00 ETB", "credit_bal": "11,500.00 ETB", "tx_count": "1", "tx_ref": "pending..."}, "takeaway": "PostgreSQL serializes concurrent requests across multiple Spring Boot pods"}, {"id": "15", "src": 3, "dst": 5, "color": [182, 136, 255], "label": "15. Losers Read Existing Row -> Status = PROCESSING", "badge": "IN-FLIGHT", "tx_tag": "FAIL FAST", "http_lines": [["// Loser threads #2..#8 read existing k2 row:", [145, 166, 196]], ["status == IdempotencyStatus.PROCESSING", [255, 188, 74]], ["updatedAt within 120s processingTimeout", [241, 246, 255]], ["-> throw RequestInProgressException('k2')", [255, 188, 74]], ["", [241, 246, 255]], ["// Winner thread #1 proceeds to Phase 2 alone.", [45, 224, 158]]], "db": {"key": "k2", "status": "PROCESSING", "status_color": [255, 188, 74], "token": "tok_77b2", "hash": "c3e109f4...", "debit_bal": "48,500.00 [LOCK]", "credit_bal": "11,500.00 [LOCK]", "tx_count": "1", "tx_ref": "executing..."}, "takeaway": "Losers fail fast without piling up on account row locks"}, {"id": "16", "src": 1, "dst": 0, "color": [255, 188, 74], "label": "16. Losers Receive 409 Conflict  |  Retry-After: 2", "badge": "409 IN-FLIGHT", "tx_tag": "RETRYABLE", "http_lines": [["HTTP/1.1 409 Conflict", [255, 188, 74]], ["Retry-After: 2", [56, 208, 255]], ["{", [241, 246, 255]], ["  \"status\": 409, \"code\": \"PROCESSING\",", [255, 188, 74]], ["  \"message\": \"Transaction with this", [241, 246, 255]], ["     Idempotency-Key is currently PROCESSING.\"", [241, 246, 255]], ["}", [241, 246, 255]], ["// Retry after 2s replays winner's 201 response", [45, 224, 158]]], "db": {"key": "k2", "status": "COMPLETED", "status_color": [45, 224, 158], "token": "NULL", "hash": "c3e109f4...", "debit_bal": "47,500.00 ETB", "credit_bal": "12,500.00 ETB", "tx_count": "2", "tx_ref": "TXN-99C41E02"}, "takeaway": "Exactly 1 transaction executes; subsequent retries after 2s get cached 201"}, {"id": "17", "src": 4, "dst": 5, "color": [255, 96, 110], "label": "17. Business Failure (422 Cached) vs Transient DB Error (Rollback)", "badge": "ERROR PATHS", "tx_tag": "SAFE FAILURE", "http_lines": [["Case A - InsufficientFunds (Deterministic):", [255, 188, 74]], ["  Commit Idempotency(FAILED) -> replay 422", [241, 246, 255]], ["  code: INSUFFICIENT_FUNDS (acct ****9999)", [255, 96, 110]], ["", [241, 246, 255]], ["Case B - DB Timeout / Connection Drop:", [56, 208, 255]], ["  Phase 2 rolls back; HTTP 503 Retry-After: 3", [241, 246, 255]], ["  code: TRANSIENT_DATABASE_ERROR", [255, 96, 110]]], "db": {"key": "k3", "status": "FAILED / ROLLBACK", "status_color": [255, 96, 110], "token": "tok_e11a", "hash": "77b4a012...", "debit_bal": "UNCHANGED", "credit_bal": "UNCHANGED", "tx_count": "2", "tx_ref": "none"}, "takeaway": "Business errors cache deterministic 422/404; transient errors never corrupt ledger"}, {"id": "18", "src": 2, "dst": 3, "color": [182, 136, 255], "label": "18. Fenced Release: DELETE WHERE id=? AND lock_token=?", "badge": "CRASH SAFE", "tx_tag": "ABA-SAFE", "http_lines": [["// On transient failure in PaymentService:", [145, 166, 196]], ["DELETE FROM idempotency_records", [182, 136, 255]], ["WHERE id = :recordId", [241, 246, 255]], ["  AND lock_token = :lockToken", [255, 188, 74]], ["  AND status = 'PROCESSING';", [241, 246, 255]], ["// Crash fallback: reclaim after 120s timeout", [56, 208, 255]], ["// Next retry cleanly acquires & succeeds!", [45, 224, 158]]], "db": {"key": "k3", "status": "RELEASED -> READY", "status_color": [45, 224, 158], "token": "cleared", "hash": "ready for retry", "debit_bal": "SAFE", "credit_bal": "SAFE", "tx_count": "2", "tx_ref": "retryable"}, "takeaway": "Fencing lock_token prevents ABA races; crashed nodes are reclaimed after TTL"}]}];
+const ACTORS = [
+  { name: "CLIENT", sub: "REST", x: 75 },
+  { name: "CONTROLLER", sub: "API", x: 220 },
+  { name: "PAYMENT SVC", sub: "No TX", x: 365 },
+  { name: "IDEMPOTENCY", sub: "REQUIRES_NEW", x: 510 },
+  { name: "TX SERVICE", sub: "@Tx", x: 655 },
+  { name: "POSTGRESQL", sub: "ACID", x: 800 }
+];
+const RGB_HEX = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+let sceneIdx = 0, stepIdx = 0, timer = null;
+
+function sha256(str) {
+  const bytes = new TextEncoder().encode(str);
+  const K = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(bytes); buf[bytes.length] = 0x80;
+  const view = new DataView(buf.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  const w = new Uint32Array(64);
+  for (let off = 0; off < paddedLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i-15], 7) ^ rotr(w[i-15], 18) ^ (w[i-15] >>> 3);
+      const s1 = rotr(w[i-2], 17) ^ rotr(w[i-2], 19) ^ (w[i-2] >>> 10);
+      w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0;
+    }
+    let [a,b,c,d,e,f,g,h] = H;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0]=(H[0]+a)>>>0; H[1]=(H[1]+b)>>>0; H[2]=(H[2]+c)>>>0; H[3]=(H[3]+d)>>>0;
+    H[4]=(H[4]+e)>>>0; H[5]=(H[5]+f)>>>0; H[6]=(H[6]+g)>>>0; H[7]=(H[7]+h)>>>0;
+  }
+  return H.map(x => x.toString(16).padStart(8, "0")).join("");
+}
+
+function updateSandbox() {
+  const normAmt = (v => {
+    const n = Number(v);
+    return Number.isFinite(n) ? String(n) : v.trim();
+  })(document.getElementById("inAmount").value);
+  const canonical = JSON.stringify({
+    amount: normAmt,
+    creditAccount: document.getElementById("inCredit").value.trim(),
+    currency: document.getElementById("inCurr").value.trim().toUpperCase(),
+    debitAccount: document.getElementById("inDebit").value.trim(),
+    description: document.getElementById("inDesc").value.trim(),
+    operationType: "PAYMENT_TRANSFER"
+  });
+  const digest = sha256(canonical);
+  document.getElementById("hashOut").innerHTML =
+    `<div style="color:var(--muted);margin-bottom:4px;">Canonical JSON: <span style="color:var(--cyan)">${canonical}</span></div>` +
+    `<div>SHA-256: <strong style="color:var(--green)">${digest}</strong></div>`;
+}
+
+function render() {
+  const scene = SCENES[sceneIdx];
+  const step = scene.steps[stepIdx];
+  const col = RGB_HEX(step.color);
+
+  // Tabs
+  const tabsEl = document.getElementById("sceneTabs");
+  tabsEl.innerHTML = "";
+  SCENES.forEach((s, idx) => {
+    const b = document.createElement("button");
+    b.className = "tab" + (idx === sceneIdx ? " active" : "");
+    b.textContent = s.title.split("•")[1].trim();
+    b.onclick = () => { sceneIdx = idx; stepIdx = 0; render(); };
+    tabsEl.appendChild(b);
+  });
+
+  // Step pills
+  const pillsEl = document.getElementById("stepPills");
+  pillsEl.innerHTML = "";
+  scene.steps.forEach((st, idx) => {
+    const p = document.createElement("button");
+    p.className = "pill" + (idx === stepIdx ? " active" : "");
+    p.textContent = `Step ${st.id}`;
+    p.onclick = () => { stepIdx = idx; render(); };
+    pillsEl.appendChild(p);
+  });
+
+  document.getElementById("sceneTitle").textContent = scene.title;
+  document.getElementById("stepCounter").textContent = `STEP ${step.id}`;
+  document.getElementById("httpBadge").textContent = step.badge;
+  document.getElementById("httpBadge").style.borderColor = col;
+  document.getElementById("httpBadge").style.color = col;
+  document.getElementById("txBadge").textContent = step.tx_tag;
+  document.getElementById("takeawayBox").textContent = step.takeaway;
+  document.getElementById("takeawayBox").style.borderLeftColor = col;
+
+  // HTTP Pre
+  document.getElementById("httpPre").innerHTML = step.http_lines
+    .map(([t, c]) => `<span style="color:${RGB_HEX(c)}">${t.replace(/</g, "&lt;")}</span>`)
+    .join("\n");
+
+  // DB State
+  const db = step.db;
+  document.getElementById("dbBox").innerHTML = `
+    <div class="db-row"><span>idempotency_records [key=${db.key}]</span><strong style="color:${RGB_HEX(db.status_color)}">${db.status}</strong></div>
+    <div class="db-row"><span>lock_token / request_hash</span><span>${db.token} / ${db.hash}</span></div>
+    <div class="db-row"><span>Debit 1000001234567</span><strong>${db.debit_bal}</strong></div>
+    <div class="db-row"><span>Credit 1000007654321</span><strong>${db.credit_bal}</strong></div>
+    <div class="db-row"><span>financial_transactions (rows: ${db.tx_count})</span><strong style="color:var(--amber)">${db.tx_ref}</strong></div>
+  `;
+
+  // SVG Sequence Diagram
+  const svg = document.getElementById("seqSvg");
+  let out = `<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="context-stroke"/></marker></defs>`;
+
+  ACTORS.forEach((a, i) => {
+    const active = (i === step.src || i === step.dst);
+    const stroke = active ? col : "#33537b";
+    const fill = active ? "#183e72" : "#11284a";
+    out += `<rect x="${a.x - 62}" y="14" width="124" height="44" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="${active ? 2.5 : 1.5}"/>`;
+    out += `<text x="${a.x}" y="32" text-anchor="middle" fill="#f1f6ff" font-size="11" font-weight="700">${a.name}</text>`;
+    out += `<text x="${a.x}" y="47" text-anchor="middle" fill="${active ? col : '#91a6c4'}" font-size="9.5">${a.sub}</text>`;
+    out += `<line x1="${a.x}" y1="60" x2="${a.x}" y2="495" stroke="#284266" stroke-dasharray="4 4"/>`;
+  });
+
+  const gap = scene.steps.length <= 5 ? 74 : 52;
+  scene.steps.forEach((st, i) => {
+    if (i > stepIdx) return;
+    const isCur = i === stepIdx;
+    const y = 96 + i * gap;
+    const x1 = ACTORS[st.src].x, x2 = ACTORS[st.dst].x;
+    const sc = RGB_HEX(st.color);
+    const op = isCur ? 1 : 0.48;
+    const cx = Math.max(170, Math.min(710, (x1 + x2) / 2));
+
+    out += `<g style="cursor:pointer;opacity:${op}" onclick="jumpStep(${i})">`;
+    out += `<line x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" stroke="${sc}" stroke-width="${isCur ? 3.2 : 2}" marker-end="url(#arr)"/>`;
+    out += `<rect x="${cx - 175}" y="${y - 24}" width="350" height="18" rx="5" fill="#0d1b32" stroke="${isCur ? sc : '#244066'}"/>`;
+    out += `<text x="${cx}" y="${y - 12}" text-anchor="middle" fill="#f1f6ff" font-size="10.5" font-weight="${isCur ? 700 : 500}">${st.label}</text>`;
+    if (isCur) {
+      out += `<circle r="6" fill="#ffffff" stroke="${sc}" stroke-width="3"><animateMotion dur="0.9s" repeatCount="indefinite" path="M ${x1} ${y} L ${x2} ${y}"/></circle>`;
+    }
+    out += `</g>`;
+  });
+  svg.innerHTML = out;
+}
+
+window.jumpStep = (i) => { stepIdx = i; render(); };
+
+function advance(dir) {
+  const steps = SCENES[sceneIdx].steps;
+  if (dir > 0) {
+    if (stepIdx < steps.length - 1) stepIdx++;
+    else { sceneIdx = (sceneIdx + 1) % SCENES.length; stepIdx = 0; }
+  } else {
+    if (stepIdx > 0) stepIdx--;
+    else { sceneIdx = (sceneIdx - 1 + SCENES.length) % SCENES.length; stepIdx = SCENES[sceneIdx].steps.length - 1; }
+  }
+  render();
+}
+
+function togglePlay() {
+  const btn = document.getElementById("playBtn");
+  if (timer) {
+    clearInterval(timer); timer = null; btn.innerHTML = "&#9654; Play";
+  } else {
+    const ms = Number(document.getElementById("speedSel").value);
+    timer = setInterval(() => advance(1), ms);
+    btn.innerHTML = "&#10074;&#10074; Pause";
+  }
+}
+
+document.getElementById("nextBtn").onclick = () => advance(1);
+document.getElementById("prevBtn").onclick = () => advance(-1);
+document.getElementById("playBtn").onclick = togglePlay;
+document.getElementById("speedSel").onchange = () => { if (timer) { togglePlay(); togglePlay(); } };
+document.addEventListener("keydown", e => {
+  if (e.code === "ArrowRight") advance(1);
+  else if (e.code === "ArrowLeft") advance(-1);
+  else if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+});
+["inDebit", "inCredit", "inAmount", "inCurr", "inDesc"].forEach(id =>
+  document.getElementById(id).addEventListener("input", updateSandbox)
+);
+
+updateSandbox();
+render();
+</script>
+</body>
+</html>
